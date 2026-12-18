@@ -149,10 +149,45 @@ async function notifyFriendRequests() {
     }
 }
 
+function formatDay(date) {
+    return new Date(`${date}T12:00:00Z`)
+        .toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+        .replace(' de ', ' ')
+        .replace('.', '');
+}
+
+async function notifyDateChanges() {
+    const since = Date.now() - 2 * 24 * HOUR;
+    const snap = await db.collection('tasks').where('dateChange.at', '>', since).get();
+
+    for (const d of snap.docs) {
+        const t = d.data();
+        const dc = t.dateChange;
+        if (!dc || t.dateChangeNotified === dc.at) continue;
+
+        const others = (t.members ?? []).filter((u) => u !== dc.by);
+        if (others.length > 0) {
+            const who = await db.collection('users').doc(dc.by).get();
+            const nick = who.data()?.nick ?? 'alguém';
+
+            let body;
+            if (dc.date) {
+                body = `Marcou "${t.title}" para ${formatDay(dc.date)}`;
+                if (dc.time) body += ` às ${dc.time}`;
+            } else {
+                body = `Tirou a data de "${t.title}"`;
+            }
+            await push(others, `@${nick}`, body);
+        }
+        await d.ref.update({ dateChangeNotified: dc.at });
+    }
+}
+
 try {
     await remindTasks();
     await notifyInvites();
     await notifyFriendRequests();
+    await notifyDateChanges();
     console.log(`Concluido: ${sent} aviso(s) enviado(s).`);
     process.exit(0);
 } catch (err) {
